@@ -1,0 +1,14 @@
+# Environment and secrets (applies in any subdirectory)
+.env
+.env.*
+!.env.example
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Local Docker Compose overrides (machine-specific ports/env)
+docker-compose.override.yml
+
+# Misc logs at repo root
+*.log

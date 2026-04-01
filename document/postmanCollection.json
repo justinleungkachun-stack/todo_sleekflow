@@ -1,0 +1,258 @@
+{
+  "info": {
+    "name": "Todo Sleekflow API",
+    "description": "HTTP API for the Express backend under `/api/v1` (see `document/swagger.yaml`, `document/Requirement.md`).\n\n**Setup:** Run **Register** or **Login** first — test scripts store `accessToken` and `refreshToken`. **Refresh** returns a new refresh token and revokes the old one (use the updated variable for **Logout**). **Create task** stores `taskId` on 201.\n\n**Errors:** JSON `{ \"error\", \"message\", \"details\"? }` (e.g. `VALIDATION_ERROR` with Zod `details`). Missing/invalid access token → **401**.\n\n**baseUrl:** default `http://localhost:3000` (Docker Compose `api` service). The web UI is usually on port **8080**, not the API.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:3000" },
+    { "key": "accessToken", "value": "" },
+    { "key": "refreshToken", "value": "" },
+    { "key": "taskId", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "Health",
+      "item": [
+        {
+          "name": "GET Health",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/health",
+            "description": "No auth. **200:** `{ \"ok\": true }`."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Auth",
+      "item": [
+        {
+          "name": "POST Register",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 201) {",
+                  "  const j = pm.response.json();",
+                  "  if (j.access_token) pm.collectionVariables.set('accessToken', j.access_token);",
+                  "  if (j.refresh_token) pm.collectionVariables.set('refreshToken', j.refresh_token);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"user@example.com\",\n  \"password\": \"password12\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/auth/register",
+            "description": "Body: `email` (valid email, max 320), `password` (min 8, max 128). Email is normalized (trim + lowercase) server-side. **201:** `access_token`, `refresh_token`, `expires_in`, `token_type`, `user`. **409** `EMAIL_TAKEN` if email exists."
+          }
+        },
+        {
+          "name": "POST Login",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  const j = pm.response.json();",
+                  "  if (j.access_token) pm.collectionVariables.set('accessToken', j.access_token);",
+                  "  if (j.refresh_token) pm.collectionVariables.set('refreshToken', j.refresh_token);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"user@example.com\",\n  \"password\": \"password12\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/auth/login",
+            "description": "**200:** same token shape as register plus `user`; updates `last_sign_in_at`. **401** `INVALID_CREDENTIALS` on bad email/password. Test script saves tokens."
+          }
+        },
+        {
+          "name": "POST Refresh",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  const j = pm.response.json();",
+                  "  if (j.access_token) pm.collectionVariables.set('accessToken', j.access_token);",
+                  "  if (j.refresh_token) pm.collectionVariables.set('refreshToken', j.refresh_token);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"refresh_token\": \"{{refreshToken}}\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/auth/refresh",
+            "description": "Body: `refresh_token`. **200:** `access_token`, `refresh_token`, `expires_in`, `token_type` only (no `user`). Previous refresh token is **revoked** — script updates both variables. **401** `INVALID_REFRESH` if invalid/expired."
+          }
+        },
+        {
+          "name": "POST Logout",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"refresh_token\": \"{{refreshToken}}\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/auth/logout",
+            "description": "**204** on success (idempotent if token unknown). Body: `refresh_token`. **400** on invalid JSON/body."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Users",
+      "item": [
+        {
+          "name": "GET Me",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{accessToken}}", "type": "string" }]
+            },
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/users/me",
+            "description": "**200:** `id`, `email`, `last_sign_in_at`, `created_at`, `updated_at`. **401** without valid bearer. **404** `NOT_FOUND` if user id from JWT no longer exists."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Tasks",
+      "item": [
+        {
+          "name": "GET List tasks",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{accessToken}}", "type": "string" }]
+            },
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/tasks?limit=50&offset=0&sort=created_at&order=desc",
+            "description": "**200:** `{ \"data\": Task[], \"meta\": { \"total\", \"limit\", \"offset\" } }` (same task shape as GET by id).\n\nQuery: `status`, `priority`, `due_from` / `due_to` (ISO-8601 **date-time**, offset required e.g. `Z`), `blocked` (true|false), `include_deleted` (true|false), `sort` + `order`, `limit`, `offset`.\n\n**orderby:** comma-separated `field:asc|desc` (fields: due_date, priority, status, name, created_at). Invalid segments skipped; if any valid segment remains, **orderby replaces** `sort`/`order`. Enable the disabled `orderby` param in Params to try it."
+          }
+        },
+        {
+          "name": "POST Create task",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 201) {",
+                  "  const j = pm.response.json();",
+                  "  if (j.id) pm.collectionVariables.set('taskId', j.id);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{accessToken}}", "type": "string" }]
+            },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Example task\",\n  \"description\": null,\n  \"due_date\": null,\n  \"status\": \"NOT_STARTED\",\n  \"priority\": \"MEDIUM\",\n  \"is_recurring\": false,\n  \"depends_on_task_ids\": []\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/tasks",
+            "description": "Required: `name` (1–500 chars). Optional: `description`, `due_date` (ISO-8601 **date-time** with offset, e.g. `2026-03-31T12:00:00.000Z`, or null), `status`, `priority`, `is_recurring`, `recurrence_unit` (DAY|WEEK|MONTH), `recurrence_step` (int ≥ 1), `depends_on_task_ids` (UUID[]). If `is_recurring` is true, `recurrence_unit` and `recurrence_step` are required. **400** for cycles, invalid deps, recurrence, or illegal initial `status`. Saves `taskId` on **201**."
+          }
+        },
+        {
+          "name": "POST Bulk status",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{accessToken}}", "type": "string" }]
+            },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"target_status\": \"COMPLETED\",\n  \"task_ids\": [\"{{taskId}}\"]\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/tasks/bulk/status",
+            "description": "`target_status`: NOT_STARTED | IN_PROGRESS | COMPLETED | ARCHIVED. `task_ids`: non-empty UUID array.\n\n**200:** `{ \"results\": [ { \"task_id\", \"success\", \"error\"?, \"message\"? } ] }` — each row validated like PATCH; failures include `error` (code) and `message`."
+          }
+        },
+        {
+          "name": "GET Task by ID",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{accessToken}}", "type": "string" }]
+            },
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/tasks/{{taskId}}",
+            "description": "**200:** task JSON (`user_id`, deps arrays, `allowed_next_statuses`, `next_status_denials`, etc.). Soft-deleted tasks → **404**. Uses `taskId` variable."
+          }
+        },
+        {
+          "name": "PATCH Task",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{accessToken}}", "type": "string" }]
+            },
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"IN_PROGRESS\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/tasks/{{taskId}}",
+            "description": "Partial update: any of `name`, `description`, `due_date` (ISO date-time), `status`, `priority`, `is_recurring`, `recurrence_unit`, `recurrence_step`, `depends_on_task_ids`. Empty `{}` is valid. `depends_on_task_ids` **replaces** all prerequisites when present. **400** for CYCLE, INVALID_DEPENDENCY, INVALID_RECURRENCE, or status transition codes (e.g. PARENT_NOT_COMPLETED)."
+          }
+        },
+        {
+          "name": "DELETE Task",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{accessToken}}", "type": "string" }]
+            },
+            "method": "DELETE",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/tasks/{{taskId}}",
+            "description": "Soft delete (**204**)."
+          }
+        }
+      ]
+    }
+  ]
+}

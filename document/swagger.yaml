@@ -1,0 +1,687 @@
+openapi: 3.0.3
+info:
+  title: Todo Sleekflow API
+  description: |
+    OpenAPI 3.0 specification (Swagger UI / OpenAPI Generator compatible). Canonical copy: **`document/swagger.yaml`** (repository root).
+
+    REST API for tasks, dependencies, auth (JWT + refresh). JSON bodies; base path `/api/v1`.
+    Product rules: `document/Requirement.md`. `POST /auth/refresh` rotates the refresh token (previous token is revoked).
+
+    **Errors:** `HttpError` and failed validation return JSON `{ error, message, details? }`. Zod failures use `error: VALIDATION_ERROR` and `details` shaped like `.flatten()` (`formErrors`, `fieldErrors`).
+  version: 0.1.0
+
+servers:
+  - url: http://localhost:3000
+    description: Local API (`PORT` / Docker `API_PORT`, default 3000; web UI is typically on 8080)
+
+tags:
+  - name: Health
+    description: Public liveness
+  - name: Auth
+    description: Register, login, refresh, logout
+  - name: Users
+    description: Current user profile
+  - name: Tasks
+    description: Task CRUD, list filters, bulk status
+
+paths:
+  /health:
+    get:
+      tags: [Health]
+      summary: Liveness check
+      operationId: healthCheck
+      security: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    example: true
+
+  /api/v1/auth/register:
+    post:
+      tags: [Auth]
+      summary: Register a new user
+      operationId: register
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegisterLoginBody"
+      responses:
+        "201":
+          description: Created; returns tokens and user
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthResponseWithUser"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "409":
+          description: Email already registered
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorBody"
+
+  /api/v1/auth/login:
+    post:
+      tags: [Auth]
+      summary: Sign in
+      operationId: login
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegisterLoginBody"
+      responses:
+        "200":
+          description: Tokens and user
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthResponseWithUser"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /api/v1/auth/refresh:
+    post:
+      tags: [Auth]
+      summary: Exchange refresh token for new access (and refresh) token
+      operationId: refreshToken
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RefreshBody"
+      responses:
+        "200":
+          description: New tokens
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthTokensOnly"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /api/v1/auth/logout:
+    post:
+      tags: [Auth]
+      summary: Revoke refresh token on server
+      operationId: logout
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RefreshBody"
+      responses:
+        "204":
+          description: No content
+        "400":
+          $ref: "#/components/responses/BadRequest"
+
+  /api/v1/users/me:
+    get:
+      tags: [Users]
+      summary: Current user profile
+      operationId: getMe
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: User (no password fields)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserPublic"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/v1/tasks:
+    get:
+      tags: [Tasks]
+      summary: List tasks (supports polling)
+      operationId: listTasks
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/TaskStatusFilter"
+        - $ref: "#/components/parameters/TaskPriorityFilter"
+        - name: due_from
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: due_to
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: blocked
+          in: query
+          description: "If `true`, only tasks blocked by incomplete prerequisites"
+          schema:
+            type: string
+            enum: ["true", "false"]
+        - name: include_deleted
+          in: query
+          schema:
+            type: string
+            enum: ["true", "false"]
+        - name: orderby
+          in: query
+          description: |
+            Comma-separated sort segments `field:asc|desc`. Fields: `due_date`, `priority`, `status`, `name`, `created_at`.
+            Invalid segments are skipped; first-seen field wins if repeated. If at least one valid segment remains, **orderby replaces** `sort` and `order` for this request.
+          schema:
+            type: string
+            maxLength: 500
+            example: "due_date:asc,created_at:desc"
+        - name: sort
+          in: query
+          schema:
+            type: string
+            enum: [due_date, priority, status, name, created_at]
+            default: created_at
+        - name: order
+          in: query
+          schema:
+            type: string
+            enum: [asc, desc]
+            default: desc
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+      responses:
+        "200":
+          description: Paginated tasks
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TaskListResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+    post:
+      tags: [Tasks]
+      summary: Create task
+      operationId: createTask
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TaskCreate"
+      responses:
+        "201":
+          description: Created task
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Task"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /api/v1/tasks/bulk/status:
+    post:
+      tags: [Tasks]
+      summary: Bulk status update (per-task validation)
+      operationId: bulkTaskStatus
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BulkStatusBody"
+      responses:
+        "200":
+          description: Per-task results
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BulkStatusResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /api/v1/tasks/{taskId}:
+    parameters:
+      - $ref: "#/components/parameters/TaskId"
+
+    get:
+      tags: [Tasks]
+      summary: Get one task
+      operationId: getTask
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Task with dependency and status-transition hints
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Task"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+    patch:
+      tags: [Tasks]
+      summary: Partial update (replace `depends_on_task_ids` when provided)
+      operationId: patchTask
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        description: JSON object; all properties optional (e.g. `{}` is valid). Include at least one field to change.
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TaskPatch"
+      responses:
+        "200":
+          description: Updated task
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Task"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+    delete:
+      tags: [Tasks]
+      summary: Soft delete task
+      operationId: deleteTask
+      security:
+        - bearerAuth: []
+      responses:
+        "204":
+          description: No content
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Short-lived access token from login/register/refresh
+
+  parameters:
+    TaskId:
+      name: taskId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    TaskStatusFilter:
+      name: status
+      in: query
+      schema:
+        $ref: "#/components/schemas/TaskStatus"
+    TaskPriorityFilter:
+      name: priority
+      in: query
+      schema:
+        $ref: "#/components/schemas/TaskPriority"
+
+  responses:
+    BadRequest:
+      description: Validation or business rule error
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorBody"
+    Unauthorized:
+      description: Missing or invalid access token
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorBody"
+    NotFound:
+      description: Resource not found
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorBody"
+
+  schemas:
+    ErrorBody:
+      type: object
+      properties:
+        error:
+          type: string
+          example: VALIDATION_ERROR
+        message:
+          type: string
+        details:
+          type: object
+          description: Optional. For `VALIDATION_ERROR`, Zod `.flatten()` — `formErrors` (strings) and `fieldErrors` (map of path to string arrays).
+          additionalProperties: true
+
+    RegisterLoginBody:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 320
+        password:
+          type: string
+          minLength: 8
+          maxLength: 128
+
+    RefreshBody:
+      type: object
+      required: [refresh_token]
+      properties:
+        refresh_token:
+          type: string
+
+    UserPublic:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type: string
+        last_sign_in_at:
+          type: string
+          format: date-time
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    AuthTokensOnly:
+      type: object
+      properties:
+        access_token:
+          type: string
+        refresh_token:
+          type: string
+        expires_in:
+          type: integer
+          example: 900
+        token_type:
+          type: string
+          example: Bearer
+
+    AuthResponseWithUser:
+      allOf:
+        - $ref: "#/components/schemas/AuthTokensOnly"
+        - type: object
+          required: [user]
+          properties:
+            user:
+              $ref: "#/components/schemas/UserPublic"
+
+    TaskStatus:
+      type: string
+      enum:
+        - NOT_STARTED
+        - IN_PROGRESS
+        - COMPLETED
+        - ARCHIVED
+
+    TaskPriority:
+      type: string
+      enum:
+        - LOW
+        - MEDIUM
+        - HIGH
+
+    RecurrenceUnit:
+      type: string
+      nullable: true
+      enum:
+        - DAY
+        - WEEK
+        - MONTH
+
+    Task:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        user_id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        description:
+          type: string
+          nullable: true
+        due_date:
+          type: string
+          format: date-time
+          nullable: true
+        status:
+          $ref: "#/components/schemas/TaskStatus"
+        priority:
+          $ref: "#/components/schemas/TaskPriority"
+        is_recurring:
+          type: boolean
+        recurrence_unit:
+          $ref: "#/components/schemas/RecurrenceUnit"
+        recurrence_step:
+          type: integer
+          nullable: true
+        deleted_at:
+          type: string
+          format: date-time
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        depends_on_task_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+        dependent_task_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+        allowed_next_statuses:
+          type: array
+          description: Status values allowed by the same rules as PATCH; includes current status.
+          items:
+            $ref: "#/components/schemas/TaskStatus"
+        next_status_denials:
+          type: object
+          description: Only disallowed targets appear. Same `code` / `message` as a failed PATCH to that status.
+          properties:
+            NOT_STARTED:
+              $ref: "#/components/schemas/NextStatusDenial"
+            IN_PROGRESS:
+              $ref: "#/components/schemas/NextStatusDenial"
+            COMPLETED:
+              $ref: "#/components/schemas/NextStatusDenial"
+            ARCHIVED:
+              $ref: "#/components/schemas/NextStatusDenial"
+
+    NextStatusDenial:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+
+    TaskCreate:
+      type: object
+      required: [name]
+      description: If `is_recurring` is true, `recurrence_unit` and `recurrence_step` (>= 1) are required (enforced at runtime).
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 500
+        description:
+          type: string
+          nullable: true
+        due_date:
+          type: string
+          format: date-time
+          nullable: true
+        status:
+          $ref: "#/components/schemas/TaskStatus"
+        priority:
+          $ref: "#/components/schemas/TaskPriority"
+        is_recurring:
+          type: boolean
+        recurrence_unit:
+          $ref: "#/components/schemas/RecurrenceUnit"
+        recurrence_step:
+          type: integer
+          minimum: 1
+          nullable: true
+        depends_on_task_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+
+    TaskPatch:
+      type: object
+      description: All fields optional. Same recurring constraints as create when setting `is_recurring` / recurrence fields.
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 500
+        description:
+          type: string
+          nullable: true
+        due_date:
+          type: string
+          format: date-time
+          nullable: true
+        status:
+          $ref: "#/components/schemas/TaskStatus"
+        priority:
+          $ref: "#/components/schemas/TaskPriority"
+        is_recurring:
+          type: boolean
+        recurrence_unit:
+          $ref: "#/components/schemas/RecurrenceUnit"
+        recurrence_step:
+          type: integer
+          minimum: 1
+          nullable: true
+        depends_on_task_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+
+    TaskListResponse:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/Task"
+        meta:
+          type: object
+          properties:
+            total:
+              type: integer
+            limit:
+              type: integer
+            offset:
+              type: integer
+
+    BulkStatusBody:
+      type: object
+      required: [target_status, task_ids]
+      properties:
+        target_status:
+          $ref: "#/components/schemas/TaskStatus"
+        task_ids:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            format: uuid
+
+    BulkStatusResponse:
+      type: object
+      required: [results]
+      properties:
+        results:
+          type: array
+          items:
+            type: object
+            required: [task_id, success]
+            properties:
+              task_id:
+                type: string
+                format: uuid
+              success:
+                type: boolean
+              error:
+                type: string
+                description: HttpError `code` when success is false
+              message:
+                type: string
+                description: Human-readable message when success is false

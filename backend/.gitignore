@@ -1,0 +1,16 @@
+# Dependencies and build output
+node_modules/
+dist/
+
+# Prisma generated client (run: npm run db:generate)
+src/generated/
+
+# Tests / TypeScript
+coverage/
+*.tsbuildinfo
+
+# Logs
+*.log
+
+# OS
+.DS_Store
